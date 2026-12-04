@@ -25,7 +25,7 @@ export function Inventory({ revision, refresh }: { revision: number; refresh: ()
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Sku>();
   const [canScroll, setCanScroll] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const tableViewport = useRef<HTMLDivElement>(null);
   const inventory = useResource<InventoryRow[]>('/inventory?limit=100&search=' + encodeURIComponent(search.trim()), revision);
   const hasRows = !inventory.loading && 'data' in inventory && inventory.data.length > 0;
@@ -43,8 +43,9 @@ export function Inventory({ revision, refresh }: { revision: number; refresh: ()
   }, [hasRows]);
 
   function closeHistory() {
+    const opener = tableViewport.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
     setSelected(undefined);
-    opener.current?.focus();
+    (opener ?? searchInput.current)?.focus();
   }
 
   return <>
@@ -59,7 +60,7 @@ export function Inventory({ revision, refresh }: { revision: number; refresh: ()
         <div><h2 id="inventory-title">Stock levels</h2><p>Available = on hand − reserved</p></div>
         <div className="field search">
           <label htmlFor="sku-search">Search inventory</label>
-          <input id="sku-search" type="search" maxLength={100} placeholder="SKU code or item name" value={search}
+          <input id="sku-search" ref={searchInput} type="search" maxLength={100} placeholder="SKU code or item name" value={search}
             onChange={(event) => { setSearch(event.target.value); setSelected(undefined); }} />
         </div>
       </div>
@@ -78,12 +79,11 @@ export function Inventory({ revision, refresh }: { revision: number; refresh: ()
             <td className="number"><span className={sku.available > 0 ? 'stock-count' : 'stock-count empty-stock'}>{sku.available}</span></td>
             <td><button className="text-button" type="button" aria-expanded={selected?.skuId === sku.skuId}
               aria-controls={selected?.skuId === sku.skuId ? 'inventory-movement-panel' : undefined}
-              aria-label={'View movements for ' + sku.skuCode} onClick={(event) => {
+              aria-label={'View movements for ' + sku.skuCode} onClick={() => {
                 if (selected?.skuId === sku.skuId) {
                   closeHistory();
                   return;
                 }
-                opener.current = event.currentTarget;
                 setSelected(sku);
               }}>
               View movements <span aria-hidden="true">↗</span></button></td>

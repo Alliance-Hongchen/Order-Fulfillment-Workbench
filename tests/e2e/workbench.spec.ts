@@ -200,10 +200,7 @@ test('order pages accept trailing slashes on direct loads, reloads and back navi
   await expect(orderReference).toBeVisible();
 });
 
-test('a delayed order success preserves navigation history and links to the committed order', async ({ page, request }) => {
-  await page.goto('/orders/new/');
-  await pick(page, 1, '1', 2);
-
+async function delayOrderResponse(page: Page, beforeSend = Promise.resolve()) {
   const committed = Promise.withResolvers<string>();
   const releaseResponse = Promise.withResolvers<void>();
   await page.route('**/api/orders', async (route) => {
@@ -211,6 +208,7 @@ test('a delayed order success preserves navigation history and links to the comm
       await route.continue();
       return;
     }
+    await beforeSend;
     const response = await route.fetch();
     if (response.status() !== 201) {
       committed.reject(new Error('Expected Express to create the order before releasing its response'));
@@ -221,17 +219,24 @@ test('a delayed order success preserves navigation history and links to the comm
     await releaseResponse.promise;
     await route.fulfill({ response });
   });
+  return { committed: committed.promise, releaseResponse: releaseResponse.resolve };
+}
+
+test('a delayed order success preserves navigation history and links to the committed order', async ({ page, request }) => {
+  await page.goto('/orders/new/');
+  await pick(page, 1, '1', 2);
+  const { committed, releaseResponse } = await delayOrderResponse(page);
 
   let orderId: string;
   try {
     await page.getByRole('button', { name: 'Place order' }).click();
-    orderId = await committed.promise;
+    orderId = await committed;
     await expect(page.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
     expect((await request.get('/api/orders/' + orderId)).status()).toBe(200);
     await page.getByRole('link', { name: 'Inventory' }).click();
     await expect(page).toHaveURL('/inventory');
   } finally {
-    releaseResponse.resolve();
+    releaseResponse();
   }
 
   await expect(page.getByText('Order accepted.', { exact: false })).toBeVisible();
@@ -255,6 +260,39 @@ test('a delayed order success preserves navigation history and links to the comm
   const orders = await request.get('/api/orders');
   expect(orders.status()).toBe(200);
   expect(await orders.json()).toMatchObject([{ orderId, status: 'RESERVED' }]);
+});
+
+test('closing inventory history returns focus to the same SKU after a refresh', async ({ page }) => {
+  await page.goto('/orders/new');
+  await pick(page, 1, '1', 2);
+  const sendOrder = Promise.withResolvers<void>();
+  const { committed, releaseResponse } = await delayOrderResponse(page, sendOrder.promise);
+  const row = page.getByRole('row').filter({ hasText: 'OFW-101' });
+  const open = row.getByRole('button', { name: 'View movements for OFW-101' });
+  const heading = page.getByRole('heading', { name: 'Stock movements', exact: true });
+
+  try {
+    await page.getByRole('button', { name: 'Place order' }).click();
+    await page.getByRole('link', { name: 'Inventory' }).click();
+    await expect(row.getByRole('cell')).toHaveText(['OFW-101', 'Canvas Tote', '48', '0', '48', 'View movements ↗']);
+    await open.click();
+    await expect(heading).toBeFocused();
+    sendOrder.resolve();
+    await committed;
+    releaseResponse();
+
+    await expect(page.getByRole('status').filter({ hasText: 'Order accepted.' })).toBeVisible();
+    await expect(page).toHaveURL('/inventory');
+    await expect(row.getByRole('cell')).toHaveText(['OFW-101', 'Canvas Tote', '48', '2', '46', 'View movements ↗']);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Close history' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(heading).toBeHidden();
+    await expect(open).toBeFocused();
+  } finally {
+    sendOrder.resolve();
+    releaseResponse();
+  }
 });
 
 for (const width of [1440, 390, 320]) {
