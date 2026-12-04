@@ -4,10 +4,14 @@ import type { AnchorHTMLAttributes } from 'react';
 export type Navigate = (path: string, replace?: boolean) => void;
 export const NavigationContext = createContext<Navigate>(() => undefined);
 
+function readPath() {
+  return window.location.pathname.replace(/\/+$/, '') || '/';
+}
+
 export function useLocation() {
-  const [path, setPath] = useState(window.location.pathname);
+  const [path, setPath] = useState(readPath);
   useEffect(() => {
-    const update = () => setPath(window.location.pathname);
+    const update = () => setPath(readPath());
     window.addEventListener('popstate', update);
     return () => window.removeEventListener('popstate', update);
   }, []);
@@ -15,7 +19,7 @@ export function useLocation() {
     if (next === window.location.pathname) return;
     if (replace) window.history.replaceState(null, '', next);
     else window.history.pushState(null, '', next);
-    setPath(next);
+    setPath(readPath());
     window.scrollTo(0, 0);
   }, []);
   return { path, navigate };

@@ -154,3 +154,48 @@ test('T9 / stale stock refreshes and an ambiguous create survives a page reload'
   const { rows } = await db.query('SELECT count(*)::int AS count FROM stock_movements WHERE order_id = $1', [original.id]);
   expect(rows[0].count).toBe(1);
 });
+
+test('order pages accept trailing slashes on direct loads, reloads and back navigation', async ({ page, request }) => {
+  const created = await request.post('/api/orders', {
+    headers: { 'Idempotency-Key': 'trailing-slash-order' },
+    data: { items: [{ skuId: 2, quantity: 3 }] },
+  });
+  expect(created.status()).toBe(201);
+  const { orderId } = await created.json();
+  const newOrder = page.getByRole('heading', { name: 'New order', exact: true });
+  const orderList = page.getByRole('heading', { name: 'Orders', exact: true });
+  const orderReference = page.getByRole('region', { name: 'Order overview' }).getByText(orderId, { exact: true });
+  const orderLink = page.getByRole('link', { name: 'Open order ' + orderId });
+
+  expect((await page.goto('/orders/new/'))?.status()).toBe(200);
+  await expect(newOrder).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('SKU for line 1')).toBeEnabled();
+  await page.getByRole('link', { name: 'All orders' }).click();
+  await expect(orderList).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/orders\/new\/$/);
+  await expect(newOrder).toBeVisible();
+
+  expect((await page.goto('/orders/'))?.status()).toBe(200);
+  await expect(orderList).toBeVisible();
+  await page.reload();
+  await expect(orderLink).toBeVisible();
+  await orderLink.click();
+  await expect(orderReference).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/orders\/$/);
+  await expect(orderLink).toBeVisible();
+
+  expect((await page.goto('/orders/' + orderId + '/'))?.status()).toBe(200);
+  await expect(orderReference).toBeVisible();
+  await page.reload();
+  await expect(orderReference).toBeVisible();
+  const line = page.getByRole('table', { name: 'Order lines' }).getByRole('row').filter({ hasText: 'OFW-102' });
+  await expect(line.getByRole('cell')).toHaveText(['OFW-102', 'Travel Tumbler', '3']);
+  await page.getByRole('link', { name: 'All orders' }).click();
+  await expect(orderList).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL('/orders/' + orderId + '/');
+  await expect(orderReference).toBeVisible();
+});
