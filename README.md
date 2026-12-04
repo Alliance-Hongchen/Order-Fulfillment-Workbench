@@ -94,10 +94,10 @@ docker stop ofw-test-postgres
 | Lint, TypeScript, and production build | Passed |
 | T1 / Vitest unit | 10 passed |
 | T2–T7 / real PostgreSQL 17.12 HTTP integration | 7 passed, including HTTP contract coverage |
-| T8–T9 and order navigation regressions / Chromium against Express and PostgreSQL | 4 passed, including same-key retry, trailing-slash routes and navigation during a delayed order response |
+| T8–T9 and browser regressions / Chromium against Express and PostgreSQL | 7 passed, including order navigation and keyboard access to inventory history at 1440, 390 and 320 px |
 | Clean Compose startup, app restart, demo reset | Passed. The order, balances and movements survived restart and reinitialization. Removing the isolated demo volume restored the starting catalog and eight opening movements. |
 
-The GitHub Actions workflow runs on pull requests and pushes to `main`. It uses the npm lockfile and uploads Playwright traces when a browser test fails. GitHub Actions execution is pending publication.
+The GitHub Actions workflow runs on pull requests and pushes to `main`. It uses the npm lockfile and uploads Playwright traces when a browser test fails. Review individual results in the [Actions tab](https://github.com/Alliance-Hongchen/Order-Fulfillment-Workbench/actions).
 
 ## Screenshots
 

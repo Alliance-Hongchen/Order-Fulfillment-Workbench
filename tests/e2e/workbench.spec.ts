@@ -256,3 +256,55 @@ test('a delayed order success preserves navigation history and links to the comm
   expect(orders.status()).toBe(200);
   expect(await orders.json()).toMatchObject([{ orderId, status: 'RESERVED' }]);
 });
+
+for (const width of [1440, 390, 320]) {
+  test(`inventory history supports keyboard navigation at ${width}px`, async ({ page, request }) => {
+    const created = await request.post('/api/orders', {
+      headers: { 'Idempotency-Key': 'inventory-history-keyboard' },
+      data: { items: [{ skuId: 1, quantity: 2 }] },
+    });
+    expect(created.status()).toBe(201);
+    const { orderId } = await created.json();
+
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/inventory');
+    const open = page.getByRole('button', { name: 'View movements for OFW-101' });
+    const hint = page.getByText('Scroll sideways to see Available and History.');
+    await expect(open).toBeVisible();
+    if (width === 1440) {
+      await expect(hint).toBeHidden();
+      await open.focus();
+    } else {
+      const scrollable = page.getByRole('region', { name: 'Scrollable stock levels' });
+      await expect(hint).toBeVisible();
+      await page.getByRole('searchbox', { name: 'Search inventory' }).focus();
+      await page.keyboard.press('Tab');
+      await expect(scrollable).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => scrollable.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('columnheader', { name: 'Available' })).toBeInViewport();
+    }
+    await expect(open).toBeFocused();
+    await expect(open).toBeInViewport();
+    await page.keyboard.press('Enter');
+
+    const heading = page.getByRole('heading', { name: 'Stock movements', exact: true });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    const close = page.getByRole('button', { name: 'Close history' });
+    const movementLink = page.getByRole('link', { name: orderId.slice(0, 8), exact: true });
+    await expect(movementLink).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(movementLink).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(heading).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(open).toBeInViewport();
+    await expect(open).toHaveAttribute('aria-expanded', 'false');
+  });
+}

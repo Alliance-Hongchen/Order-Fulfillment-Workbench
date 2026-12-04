@@ -173,6 +173,9 @@ main { width: 100%; max-width: 1380px; margin-inline: auto; padding: 35px clamp(
 .search { width: min(100%, 255px); }
 
 .table-scroll { overflow-x: auto; }
+.table-scroll-hint { padding: 0 20px 10px; color: var(--muted); font-size: .82rem; }
+.inventory-table-viewport:focus-visible { outline-offset: -3px; }
+#movement-title { scroll-margin-block-start: 16px; }
 table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 thead { background: #f4f7fb; color: #435774; }
 th, td { padding: 12px 17px; text-align: left; border-top: 1px solid var(--border); }
