@@ -4,7 +4,7 @@ import type { AnchorHTMLAttributes } from 'react';
 export type Navigate = (path: string, replace?: boolean) => void;
 export const NavigationContext = createContext<Navigate>(() => undefined);
 
-function readPath() {
+export function readPath() {
   return window.location.pathname.replace(/\/+$/, '') || '/';
 }
 

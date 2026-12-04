@@ -94,7 +94,7 @@ docker stop ofw-test-postgres
 | Lint、TypeScript、生产构建 | 通过 |
 | T1 / Vitest 单元测试 | 10 项通过 |
 | T2–T7 / 真实 PostgreSQL 17.12 HTTP 集成测试 | 7 项通过，含 HTTP 契约测试 |
-| T8–T9 和订单路由回归 / Chromium、Express 和真实 PostgreSQL | 3 项通过，含原键重试和带尾斜杠的订单路由 |
+| T8–T9 和订单导航回归 / Chromium、Express 和真实 PostgreSQL | 4 项通过，含原键重试、带尾斜杠的路由和订单响应延迟时的导航 |
 | 干净 Compose 启动、重启应用、重置演示 | 通过。重启并重复初始化后，订单、库存和流水均保留。删除独立演示卷后，恢复初始商品和 8 条期初流水。 |
 
 GitHub Actions 工作流在拉取请求和推送到 `main` 时运行。工作流使用 npm 锁文件，并在浏览器测试失败时上传 Playwright 追踪文件。GitHub Actions 执行结果待发布后验证。

@@ -2,21 +2,25 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CreateOrder, useOrderDraft } from './create-order.js';
 import { Inventory } from './inventory.js';
-import { Link, NavigationContext, useLocation } from './navigation.js';
+import { Link, NavigationContext, readPath, useLocation } from './navigation.js';
 import { Order, Orders } from './orders.js';
 import './style.css';
+
+const newOrderPath = '/orders/new';
 
 function App() {
   const { path, navigate } = useLocation();
   const [revision, setRevision] = useState(0);
-  const [created, setCreated] = useState<string>();
+  const [created, setCreated] = useState<{ id: string; background: boolean }>();
   const main = useRef<HTMLElement>(null);
   const previous = useRef(path);
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const ordersActive = path.startsWith('/orders');
+  const createdPath = created && '/orders/' + created.id;
   const draft = useOrderDraft((id) => {
-    setCreated(id);
-    navigate('/orders/' + id, true);
+    const onNewOrderPage = readPath() === newOrderPath;
+    setCreated({ id, background: !onNewOrderPage });
+    if (onNewOrderPage) navigate('/orders/' + id, true);
   }, refresh);
 
   useEffect(() => {
@@ -26,10 +30,10 @@ function App() {
 
   let screen;
   if (path === '/orders') screen = <Orders revision={revision} refresh={refresh} />;
-  else if (path === '/orders/new') screen = <CreateOrder draft={draft} revision={revision} refresh={refresh} />;
+  else if (path === newOrderPath) screen = <CreateOrder draft={draft} revision={revision} refresh={refresh} />;
   else if (ordersActive) {
     const id = path.slice('/orders/'.length);
-    screen = <Order key={id} id={id} revision={revision} refresh={refresh} created={created === id} />;
+    screen = <Order key={id} id={id} revision={revision} refresh={refresh} created={created?.id === id} />;
   } else screen = <Inventory revision={revision} refresh={refresh} />;
 
   return <NavigationContext.Provider value={navigate}>
@@ -50,7 +54,14 @@ function App() {
       </aside>
       <div className="workspace">
         <div className="topbar"><span>Order Fulfillment Workbench</span></div>
-        <main id="main" ref={main} tabIndex={-1}>{screen}</main>
+        <main id="main" ref={main} tabIndex={-1}>
+          <div role="status">
+            {created?.background && createdPath && path !== createdPath && <p className="notice success">
+              Order accepted. <Link href={createdPath}>Open order {created.id.slice(0, 8)}</Link>
+            </p>}
+          </div>
+          {screen}
+        </main>
       </div>
     </div>
   </NavigationContext.Provider>;

@@ -199,3 +199,60 @@ test('order pages accept trailing slashes on direct loads, reloads and back navi
   await expect(page).toHaveURL('/orders/' + orderId + '/');
   await expect(orderReference).toBeVisible();
 });
+
+test('a delayed order success preserves navigation history and links to the committed order', async ({ page, request }) => {
+  await page.goto('/orders/new/');
+  await pick(page, 1, '1', 2);
+
+  const committed = Promise.withResolvers<string>();
+  const releaseResponse = Promise.withResolvers<void>();
+  await page.route('**/api/orders', async (route) => {
+    if (!post(route.request())) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 201) {
+      committed.reject(new Error('Expected Express to create the order before releasing its response'));
+      await route.fulfill({ response });
+      return;
+    }
+    committed.resolve((await response.json()).orderId);
+    await releaseResponse.promise;
+    await route.fulfill({ response });
+  });
+
+  let orderId: string;
+  try {
+    await page.getByRole('button', { name: 'Place order' }).click();
+    orderId = await committed.promise;
+    await expect(page.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
+    expect((await request.get('/api/orders/' + orderId)).status()).toBe(200);
+    await page.getByRole('link', { name: 'Inventory' }).click();
+    await expect(page).toHaveURL('/inventory');
+  } finally {
+    releaseResponse.resolve();
+  }
+
+  await expect(page.getByText('Order accepted.', { exact: false })).toBeVisible();
+  await expect(page).toHaveURL('/inventory');
+  const success = page.getByRole('status').filter({ hasText: 'Order accepted.' });
+  const orderLink = success.getByRole('link', { name: 'Open order ' + orderId.slice(0, 8) });
+  await expect(orderLink).toHaveAttribute('href', '/orders/' + orderId);
+
+  await page.goBack();
+  await expect(page).toHaveURL('/orders/new/');
+  await expect(page.getByRole('heading', { name: 'New order' })).toBeVisible();
+  await expect(page.getByLabel('SKU for line 1')).toBeEnabled();
+  await expect(page.getByLabel('SKU for line 1')).toHaveValue('');
+  await page.goForward();
+  await expect(page).toHaveURL('/inventory');
+  await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible();
+
+  await orderLink.click();
+  await expect(page).toHaveURL('/orders/' + orderId);
+  await expect(page.getByRole('region', { name: 'Order overview' }).getByText(orderId, { exact: true })).toBeVisible();
+  const orders = await request.get('/api/orders');
+  expect(orders.status()).toBe(200);
+  expect(await orders.json()).toMatchObject([{ orderId, status: 'RESERVED' }]);
+});
