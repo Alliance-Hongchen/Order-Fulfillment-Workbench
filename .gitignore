@@ -1,0 +1,39 @@
+# Local design, notes and reports
+/AGENTS.md
+/PROJECT_SPEC.md
+/notes/
+/reports/
+/screenshots/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+/.secrets/
+*.pem
+*.key
+
+# Dependencies and generated output
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+playwright-report/
+playwright/.cache/
+test-results/
+*.log
+
+# Runtime data and scratch work
+/.data/
+/.scratch/
+/dumps/
+*.dump
+*.sqlite
+*.sqlite3
+
+# Machine-specific files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

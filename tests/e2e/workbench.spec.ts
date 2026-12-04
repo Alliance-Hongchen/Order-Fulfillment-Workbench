@@ -1,0 +1,156 @@
+import { expect, test } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+import { createTestPool, reconciliation, resetFixtures } from '../support/database.js';
+
+const db = createTestPool('ofw_e2e_assertions');
+const post = (request: Request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders';
+
+test.beforeEach(async () => { await resetFixtures(db); });
+test.afterEach(async () => { expect(await reconciliation(db)).toEqual([]); });
+test.afterAll(async () => { await db.end(); });
+
+async function pick(page: Page, line: number, sku: string, quantity: number) {
+  await page.getByLabel('SKU for line ' + line).selectOption(sku);
+  await page.getByLabel('Quantity for line ' + line).fill(String(quantity));
+}
+
+test('T8 / reserve two SKUs, confirm shipment, and inspect order and inventory history', async ({ page, request }) => {
+  expect((await page.goto('/orders'))?.status()).toBe(200);
+  await expect(page.getByText('No orders yet.', { exact: false })).toBeVisible();
+  await page.getByRole('link', { name: 'New order' }).click();
+  await pick(page, 1, '1', 2);
+  await page.getByRole('button', { name: 'Add line' }).click();
+  await pick(page, 2, '2', 3);
+
+  const creation = page.waitForResponse((response) => post(response.request()));
+  await page.getByRole('button', { name: 'Place order' }).click();
+  const response = await creation;
+  expect(response.status()).toBe(201);
+  expect(response.headers()['x-request-id']).toBeTruthy();
+  const { orderId } = await response.json();
+  await expect(page).toHaveURL(new RegExp('/orders/' + orderId + '$'));
+  await expect(page.getByText('Order accepted.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Reserved', { exact: true })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Order lines' }).getByRole('row')).toHaveCount(3);
+  await expect(page.getByRole('table', { name: 'Stock movements' }).getByRole('cell', { name: 'Reservation' })).toHaveCount(2);
+
+  await page.getByRole('link', { name: 'Inventory' }).click();
+  await page.getByRole('searchbox', { name: 'Search inventory' }).fill('Canvas');
+  await expect(page.getByRole('row')).toHaveCount(2);
+  const tote = page.getByRole('row').filter({ hasText: 'OFW-101' });
+  await expect(tote.getByRole('cell')).toHaveText(['OFW-101', 'Canvas Tote', '48', '2', '46', 'View movements ↗']);
+  await page.getByRole('button', { name: 'View movements for OFW-101' }).click();
+  await expect(page.getByRole('cell', { name: 'Reservation', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: orderId.slice(0, 8) }).click();
+
+  const shipment = page.waitForResponse((response) => response.url().endsWith('/api/orders/' + orderId + '/fulfill'));
+  await page.getByRole('button', { name: 'Confirm shipment' }).click();
+  expect((await shipment).status()).toBe(200);
+  await expect(page.getByText('Shipment confirmed.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fulfilled', { exact: true })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Stock movements' }).getByRole('cell', { name: 'Shipment' })).toHaveCount(2);
+
+  await page.getByRole('link', { name: 'All orders' }).click();
+  await page.getByLabel('Order status').selectOption('RESERVED');
+  await expect(page.getByText('No orders match this status.')).toBeVisible();
+  await page.getByLabel('Order status').selectOption('FULFILLED');
+  await expect(page.getByRole('link', { name: 'Open order ' + orderId })).toBeVisible();
+  await page.getByRole('link', { name: 'Inventory' }).click();
+  const shippedTote = page.getByRole('row').filter({ hasText: 'OFW-101' });
+  await expect(shippedTote.getByRole('cell')).toHaveText(['OFW-101', 'Canvas Tote', '46', '0', '46', 'View movements ↗']);
+  await page.getByRole('button', { name: 'View movements for OFW-101' }).click();
+  const movements = page.getByRole('table', { name: 'Stock movements' });
+  await expect(movements.getByRole('row').nth(1).getByRole('cell').nth(0)).toHaveText('Shipment');
+  await expect(movements.getByRole('row').nth(1).getByRole('cell').nth(2)).toHaveText('-2');
+
+  const second = await request.post('/api/orders', {
+    headers: { 'Idempotency-Key': 't8-cancel-seed-order' }, data: { items: [{ skuId: 2, quantity: 1 }] },
+  });
+  expect(second.status()).toBe(201);
+  const cancellable = await second.json();
+  await page.goto('/orders/' + cancellable.orderId);
+  await page.getByRole('button', { name: 'Cancel order' }).click();
+  await expect(page.getByText('Order cancelled. Reserved stock was released.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Release', exact: true })).toBeVisible();
+});
+
+test('T9 / stale stock refreshes and an ambiguous create survives a page reload', async ({ page, request }) => {
+  expect((await page.goto('/orders/new'))?.status()).toBe(200);
+  await pick(page, 1, '3', 1);
+  await expect(page.getByText('1 available · 1 on hand')).toBeVisible();
+
+  const competing = await request.post('/api/orders', {
+    headers: { 'Idempotency-Key': 't9-external-reservation' }, data: { items: [{ skuId: 3, quantity: 1 }] },
+  });
+  expect(competing.status()).toBe(201);
+  await expect(page.getByText('1 available · 1 on hand')).toBeVisible();
+
+  const rejection = page.waitForResponse((response) => post(response.request()));
+  await page.getByRole('button', { name: 'Place order' }).click();
+  const short = await rejection;
+  expect(short.status()).toBe(409);
+  expect(await short.json()).toMatchObject({ code: 'INSUFFICIENT_STOCK', details: {
+    shortages: [{ skuCode: 'OFW-103', requested: 1, available: 0 }],
+  } });
+  await expect(page.getByRole('alert')).toContainText('OFW-103 — Pocket Notebook. Requested 1, available 0.');
+  await expect(page.getByText('0 available · 1 on hand')).toBeVisible();
+  await expect(page.getByLabel('SKU for line 1')).toHaveValue('3');
+  await expect(page.getByLabel('Quantity for line 1')).toHaveValue('1');
+
+  await pick(page, 1, '4', 2);
+  const committed = Promise.withResolvers<{ id: string; key: string; payload: unknown }>();
+  const dropResponse = Promise.withResolvers<void>();
+  await page.route('**/api/orders', async (route) => {
+    if (!post(route.request())) {
+      await route.continue();
+      return;
+    }
+    // The real Express API commits. Only the response delivery to the browser is interrupted.
+    const actual = await route.fetch();
+    if (actual.status() !== 201) {
+      committed.reject(new Error('The real API did not create the recovery order'));
+      await route.fulfill({ response: actual });
+      return;
+    }
+    committed.resolve({
+      id: (await actual.json()).orderId,
+      key: route.request().headers()['idempotency-key'],
+      payload: route.request().postDataJSON(),
+    });
+    await dropResponse.promise;
+    await route.abort('connectionreset');
+  });
+
+  await page.getByRole('button', { name: 'Place order' }).click();
+  const original = await committed.promise;
+  try {
+    await expect(page.getByRole('button', { name: 'Submitting…' })).toBeDisabled();
+    expect(original.key).not.toBe(short.request().headers()['idempotency-key']);
+    expect(original.payload).toEqual({ items: [{ skuId: 4, quantity: 2 }] });
+    expect((await request.get('/api/orders/' + original.id)).status()).toBe(200);
+  } finally {
+    dropResponse.resolve();
+  }
+  await expect(page.getByRole('alert')).toContainText('The result could not be confirmed.');
+  await page.unroute('**/api/orders');
+  await page.reload();
+  await expect(page.getByText('There is a saved request awaiting confirmation.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('SKU for line 1')).toBeDisabled();
+  await expect(page.getByLabel('SKU for line 1')).toHaveValue('4');
+  await expect(page.getByLabel('Quantity for line 1')).toHaveValue('2');
+  await page.getByRole('button', { name: 'Start a new order' }).click();
+  await expect(page.getByRole('alert')).toContainText('The earlier order may have been accepted.');
+  await page.getByRole('button', { name: 'Keep saved request' }).click();
+
+  const replay = page.waitForResponse((response) => post(response.request()));
+  await page.getByRole('button', { name: 'Retry saved request' }).click();
+  const replayed = await replay;
+  expect(replayed.status()).toBe(200);
+  expect(replayed.request().headers()['idempotency-key']).toBe(original.key);
+  expect(replayed.request().postDataJSON()).toEqual(original.payload);
+  expect(await replayed.json()).toEqual({ orderId: original.id });
+  await expect(page).toHaveURL(new RegExp('/orders/' + original.id + '$'));
+  await expect(page.getByText('Order accepted.', { exact: false })).toBeVisible();
+  const { rows } = await db.query('SELECT count(*)::int AS count FROM stock_movements WHERE order_id = $1', [original.id]);
+  expect(rows[0].count).toBe(1);
+});
